@@ -1,5 +1,8 @@
 import { NextResponse } from "next/server";
-import { createClient as createSupabaseClient } from "@supabase/supabase-js";
+import {
+  createClient as createSupabaseClient,
+  type SupabaseClient,
+} from "@supabase/supabase-js";
 import { createClient } from "@/utils/supabase/server";
 import { isValidDateKey } from "@/utils/dashboard-traffic";
 
@@ -81,12 +84,14 @@ export async function GET(request: Request) {
   }
 }
 
-function createQueryClient(sessionClient: Awaited<ReturnType<typeof createClient>>) {
+type QueryClient = SupabaseClient;
+
+function createQueryClient(sessionClient: Awaited<ReturnType<typeof createClient>>): QueryClient {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
   if (!supabaseUrl || !serviceRoleKey) {
-    return sessionClient;
+    return sessionClient as unknown as QueryClient;
   }
 
   return createSupabaseClient(supabaseUrl, serviceRoleKey, {
@@ -102,7 +107,7 @@ function roundCurrency(value: number) {
 }
 
 async function fetchOrdersTotalValue(
-  queryClient: ReturnType<typeof createSupabaseClient> | Awaited<ReturnType<typeof createClient>>,
+  queryClient: QueryClient,
   startIso: string,
   endIso: string,
 ) {
