@@ -1,36 +1,120 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
 
-## Getting Started
+# Gabriel Dashboard Frontend
 
-First, run the development server:
+Frontend em Next.js com App Router e autenticação por email e senha com Supabase.
+
+## Stack
+
+- Next.js 16 com App Router
+- React 19
+- Tailwind CSS 4
+- Supabase Auth com `@supabase/ssr`
+
+## Setup
+
+1. Copie `.env.example` para `.env.local`.
+2. Preencha as variáveis do projeto:
+
+```bash
+NEXT_PUBLIC_SUPABASE_URL=https://your-project-id.supabase.co
+NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=sb_publishable_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+NEXT_PUBLIC_SESSION_IDLE_TIMEOUT_MINUTES=120
+```
+
+3. Instale as dependências:
+
+```bash
+npm install
+```
+
+4. Rode em desenvolvimento:
 
 ```bash
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Padrão de autenticação aplicado
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+- Login com `signInWithPassword()`.
+- Refresh de sessão por cookie com `@supabase/ssr`.
+- Validação de rota protegida no servidor com `getClaims()`.
+- Redirecionamento automático entre `/auth/login` e `/dashboard`.
+- Logout manual em `/dashboard`.
+- Logout automático após 120 minutos sem interação do usuário.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Configuração necessária no Supabase
 
-## Learn More
+Para o comportamento de sessão seguir a documentação e o padrão de mercado, ajuste também no painel do Supabase:
 
-To learn more about Next.js, take a look at the following resources:
+1. `Auth > Sessions > Inactivity timeout`: `2 hours`.
+2. `JWT expiry`: mantenha o valor padrão de `1 hour`.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+Notas importantes da documentação do Supabase:
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+- O timeout de inatividade do Supabase é avaliado quando a sessão é renovada via refresh token.
+- Na prática, a expiração percebida pode ser `inactivity timeout + JWT expiry`.
+- Esse controle de sessão no painel está disponível em planos `Pro` ou superiores.
 
-## Deploy on Vercel
+Por isso o app também aplica um timeout local por inatividade no frontend. Essa camada complementar é a forma mais previsível de exigir novo login após exatamente 120 minutos sem uso.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+## Validação
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Valide com:
+
+```bash
+npm run build
+```
+
+## Agendamento do producer e do worker
+
+Para manter a coleta do Facebook e o processamento da fila sincronizados no Supabase, use `pg_cron` + `pg_net` e guarde o segredo de invocação no Vault.
+
+1. Configure um segredo dedicado na Edge Function. Exemplo:
+
+```bash
+supabase secrets set SUPABASE_SECRET_KEY="um-segredo-interno-forte"
+```
+
+2. Salve no Vault a URL do projeto e um segredo de invocação compartilhado pelas duas Edge Functions:
+
+```sql
+select vault.create_secret('https://your-project-id.supabase.co', 'project_url');
+select vault.create_secret('um-segredo-interno-forte', 'facebook_functions_invoker_secret');
+```
+
+3. Execute [supabase/sql/schedule-facebook-traffic-cost-worker.sql](c:/projects/gabriel-dashboard/supabase/sql/schedule-facebook-traffic-cost-worker.sql). Esse script:
+
+- habilita `pg_cron` e `pg_net`
+- usa o schema `vault` já disponível no projeto e valida a existência de `vault.decrypted_secrets`
+- cria `public.invoke_facebook_traffic_raw()` e `public.invoke_facebook_traffic_cost_worker()`
+- recria os jobs `facebook-traffic-raw-every-10-minutes` e `facebook-traffic-cost-worker-every-10-minutes`
+- agenda o producer em `*/10 * * * *`
+- agenda o worker em `2-59/10 * * * *`
+
+4. Verifique se o job ficou ativo:
+
+```sql
+select jobid, jobname, schedule, active
+from cron.job
+where jobname in (
+	'facebook-traffic-raw-every-10-minutes',
+	'facebook-traffic-cost-worker-every-10-minutes'
+)
+order by jobname;
+```
+
+5. Inspecione as chamadas HTTP feitas pelo banco:
+
+```sql
+select id, status_code, error_msg, content, created
+from net._http_response
+order by created desc
+limit 20;
+```
+
+Se quiser executar manualmente antes do cron entrar em ação:
+
+```sql
+select public.invoke_facebook_traffic_raw();
+select public.invoke_facebook_traffic_cost_worker();
+```
