@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="gp-bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f172a" />
+      <stop offset="100%" stop-color="#1d4ed8" />
+    </linearGradient>
+    <linearGradient id="gp-accent" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#7dd3fc" />
+      <stop offset="100%" stop-color="#bfdbfe" />
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="28" fill="url(#gp-bg)" />
+  <path
+    d="M63 34H48c-12.15 0-22 9.85-22 22s9.85 22 22 22h18V63H49.5v-9H76v33H48c-17.12 0-31-13.88-31-31s13.88-31 31-31h15v9Z"
+    fill="url(#gp-accent)"
+  />
+  <path
+    d="M83 25c15.46 0 28 12.54 28 28S98.46 81 83 81H71v22h-9V25h21Zm0 47c10.49 0 19-8.51 19-19s-8.51-19-19-19H71v38h12Z"
+    fill="#f8fafc"
+  />
+</svg>

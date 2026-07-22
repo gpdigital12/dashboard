@@ -75,6 +75,22 @@ Para manter a coleta do Facebook e o processamento da fila sincronizados no Supa
 supabase secrets set SUPABASE_SECRET_KEY="um-segredo-interno-forte"
 ```
 
+Deploy das duas functions com JWT verification desativada, porque elas validam o segredo interno no proprio codigo:
+
+```bash
+supabase functions deploy facebook-traffic-raw --no-verify-jwt
+supabase functions deploy facebook-traffic-cost-worker --no-verify-jwt
+```
+
+Tambem configure as contas da Meta na function producer:
+
+```bash
+supabase secrets set META_AD_ACCOUNTS='[
+  {"accountId":"act_111111111","accessToken":"EAAB...","name":"Conta 1"},
+  {"accountId":"act_222222222","accessToken":"EAAB...","name":"Conta 2"}
+]'
+```
+
 2. Salve no Vault a URL do projeto e um segredo de invocação compartilhado pelas duas Edge Functions:
 
 ```sql
@@ -82,28 +98,33 @@ select vault.create_secret('https://your-project-id.supabase.co', 'project_url')
 select vault.create_secret('um-segredo-interno-forte', 'facebook_functions_invoker_secret');
 ```
 
-3. Execute [supabase/sql/schedule-facebook-traffic-cost-worker.sql](c:/projects/gabriel-dashboard/supabase/sql/schedule-facebook-traffic-cost-worker.sql). Esse script:
+3. Execute estes SQLs, nesta ordem, para criar as RPCs da fila e as tabelas auxiliares do worker:
 
-- habilita `pg_cron` e `pg_net`
+- [supabase/sql/enqueue-pgmq-message.sql](c:/projects/gabriel-dashboard/supabase/sql/enqueue-pgmq-message.sql)
+- [supabase/sql/facebook-traffic-worker.sql](c:/projects/gabriel-dashboard/supabase/sql/facebook-traffic-worker.sql)
+
+4. Execute [supabase/sql/schedule-facebook-traffic-cost-worker.sql](c:/projects/gabriel-dashboard/supabase/sql/schedule-facebook-traffic-cost-worker.sql). Esse script:
+
+- habilita `pg_cron`, `pg_net` e `pgmq`
 - usa o schema `vault` já disponível no projeto e valida a existência de `vault.decrypted_secrets`
 - cria `public.invoke_facebook_traffic_raw()` e `public.invoke_facebook_traffic_cost_worker()`
-- recria os jobs `facebook-traffic-raw-every-10-minutes` e `facebook-traffic-cost-worker-every-10-minutes`
-- agenda o producer em `*/10 * * * *`
-- agenda o worker em `2-59/10 * * * *`
+- recria os jobs `facebook-traffic-raw-every-5-minutes` e `facebook-traffic-cost-worker-every-5-minutes`
+- agenda o producer em `*/5 * * * *`
+- agenda o worker em `2-59/5 * * * *`
 
-4. Verifique se o job ficou ativo:
+5. Verifique se o job ficou ativo:
 
 ```sql
 select jobid, jobname, schedule, active
 from cron.job
 where jobname in (
-	'facebook-traffic-raw-every-10-minutes',
-	'facebook-traffic-cost-worker-every-10-minutes'
+	'facebook-traffic-raw-every-5-minutes',
+	'facebook-traffic-cost-worker-every-5-minutes'
 )
 order by jobname;
 ```
 
-5. Inspecione as chamadas HTTP feitas pelo banco:
+6. Inspecione as chamadas HTTP feitas pelo banco:
 
 ```sql
 select id, status_code, error_msg, content, created
@@ -117,4 +138,14 @@ Se quiser executar manualmente antes do cron entrar em ação:
 ```sql
 select public.invoke_facebook_traffic_raw();
 select public.invoke_facebook_traffic_cost_worker();
+```
+
+O worker mantem um unico custo de trafego por BM e por dia. O `origin` fica no formato `facebook:<nome-da-BM>:<YYYY-MM-DD>` e cada mensagem nova de `today` atualiza o `amount` acumulado desse mesmo registro.
+
+Se existirem custos antigos criados por mensagem, com `origin` contendo `:msg:`, remova-os depois de validar que o novo worker ja criou os registros diarios:
+
+```sql
+delete from public.operation_costs
+where category = 'traffic'
+  and origin like 'facebook:%:msg:%';
 ```

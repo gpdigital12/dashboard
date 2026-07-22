@@ -16,6 +16,7 @@ ChartJS.register(BarElement, CategoryScale, LinearScale, Tooltip);
 type InvestmentBarChartProps = {
   labels: string[];
   values: number[];
+  breakdowns?: Array<Array<{ origin: string; value: number }>>;
   tooltipLabel?: string;
   yAxisLabel?: string;
   suggestedMax?: number;
@@ -24,6 +25,7 @@ type InvestmentBarChartProps = {
 export function InvestmentBarChart({
   labels,
   values,
+  breakdowns = [],
   tooltipLabel = "Investimento",
   yAxisLabel = "Investimento",
   suggestedMax,
@@ -57,9 +59,28 @@ export function InvestmentBarChart({
               borderColor: "rgba(79, 163, 255, 0.25)",
               borderWidth: 1,
               padding: 12,
+              bodySpacing: 6,
+              titleSpacing: 8,
               callbacks: {
+                title(items: TooltipItem<"bar">[]) {
+                  return items[0]?.label ?? "";
+                },
                 label(context: TooltipItem<"bar">) {
                   return `${tooltipLabel}: ${formatCurrency(context.parsed.y ?? 0)}`;
+                },
+                afterLabel(context: TooltipItem<"bar">) {
+                  const breakdown = breakdowns[context.dataIndex] ?? [];
+
+                  if (breakdown.length === 0) {
+                    return [];
+                  }
+
+                  return [
+                    "",
+                    ...breakdown.map((entry) =>
+                      `${entry.origin}: ${formatCurrency(entry.value)}`
+                    ),
+                  ];
                 },
               },
             },

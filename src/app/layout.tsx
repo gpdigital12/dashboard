@@ -14,8 +14,13 @@ const monoFont = IBM_Plex_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Gabriel Dashboard",
-  description: "Frontend Next.js com autenticação por email e senha usando Supabase.",
+  title: "GP Digital Ltda",
+  description: "Dashboard operacional da GP Digital Ltda.",
+  icons: {
+    icon: "/icon.svg",
+    shortcut: "/icon.svg",
+    apple: "/icon.svg",
+  },
 };
 
 export default function RootLayout({

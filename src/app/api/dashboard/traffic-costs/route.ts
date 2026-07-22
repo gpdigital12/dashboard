@@ -52,11 +52,11 @@ export async function GET(request: Request) {
     const queryClient = createQueryClient(supabase);
     const { data, error } = await queryClient
       .from("operation_costs")
-      .select("id, amount, occurred_at, created_at, origin, category")
+      .select("id, amount, occurred_at:ocurred_at, created_at, origin, category")
       .eq("category", "traffic")
-      .gte("created_at", lookbackStartDate.toISOString())
-      .lt("created_at", lookaheadEndDate.toISOString())
-      .order("created_at", { ascending: true })
+      .gte("ocurred_at", lookbackStartDate.toISOString())
+      .lt("ocurred_at", lookaheadEndDate.toISOString())
+      .order("ocurred_at", { ascending: true })
       .limit(5000);
 
     if (error) {
@@ -69,7 +69,7 @@ export async function GET(request: Request) {
     const filteredRows = ((data ?? []) as TrafficCostRow[])
       .map((row) => ({
         ...row,
-        business_date: parseBusinessDate(row.origin),
+        business_date: parseBusinessDate(row),
       }))
       .filter((row) => (
         row.business_date &&
@@ -110,11 +110,21 @@ function isValidDateKey(value: string | null): value is string {
   return Boolean(value && /^\d{4}-\d{2}-\d{2}$/.test(value));
 }
 
-function parseBusinessDate(origin: string | null) {
+function parseBusinessDate(row: TrafficCostRow) {
+  const occurredAt = typeof row.occurred_at === "string" ? row.occurred_at : null;
+
+  if (occurredAt) {
+    return occurredAt.slice(0, 10);
+  }
+
+  const origin = row.origin;
+
   if (!origin) {
     return null;
   }
 
-  const match = origin.match(/^facebook:[^:]+:(\d{4}-\d{2}-\d{2}):msg:/);
+  const match =
+    origin.match(/^facebook:.+:(\d{4}-\d{2}-\d{2})$/) ??
+    origin.match(/^facebook:[^:]+:(\d{4}-\d{2}-\d{2}):msg:/);
   return match?.[1] ?? null;
 }

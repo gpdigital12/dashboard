@@ -8,6 +8,11 @@ export type DashboardRangeId =
 
 export type TrafficGranularity = "hour" | "day";
 
+export type CustomDateRange = {
+  startDate: string;
+  endDate: string;
+};
+
 export type TrafficCostRow = {
   id: string;
   amount: number | string;
@@ -42,7 +47,11 @@ export type TrafficChartSummary = {
   averageAmount: number;
   maxAmount: number;
   rowsCount: number;
-  points: Array<{ label: string; value: number }>;
+  points: Array<{
+    label: string;
+    value: number;
+    breakdown: Array<{ origin: string; value: number }>;
+  }>;
 };
 
 const ptBrDayFormatter = new Intl.DateTimeFormat("pt-BR", {
@@ -57,6 +66,7 @@ const ptBrHourFormatter = new Intl.DateTimeFormat("pt-BR", {
 
 export function buildTrafficFilterWindow(
   rangeId: DashboardRangeId,
+  customRange?: CustomDateRange,
   now = new Date(),
 ): TrafficFilterWindow {
   const todayStart = startOfDay(now);
@@ -67,7 +77,7 @@ export function buildTrafficFilterWindow(
       return createWindow({
         rangeId,
         label: "Hoje",
-        description: "Custos de tráfego consolidados pela data real de tráfego no dia atual.",
+        description: "Custos de trafego e agendamentos do dia atual.",
         granularity: "day",
         start: todayStart,
         end: tomorrowStart,
@@ -77,7 +87,7 @@ export function buildTrafficFilterWindow(
       return createWindow({
         rangeId,
         label: "Ontem",
-        description: "Custos de tráfego consolidados pela data real de tráfego no dia anterior.",
+        description: "Custos de trafego e agendamentos do dia anterior.",
         granularity: "day",
         start: yesterdayStart,
         end: todayStart,
@@ -87,7 +97,7 @@ export function buildTrafficFilterWindow(
       return createWindow({
         rangeId,
         label: "7 Dias",
-        description: "Visão diária dos últimos 7 dias, incluindo hoje.",
+        description: "Visao diaria dos ultimos 7 dias, incluindo hoje.",
         granularity: "day",
         start: addDays(todayStart, -6),
         end: tomorrowStart,
@@ -95,27 +105,20 @@ export function buildTrafficFilterWindow(
     case "month":
       return createWindow({
         rangeId,
-        label: "Mês",
-        description: "Acumulado diário do mês corrente até o momento.",
+        label: "Mes",
+        description: "Acumulado diario do mes corrente ate o momento.",
         granularity: "day",
         start: new Date(now.getFullYear(), now.getMonth(), 1),
         end: tomorrowStart,
       });
     case "custom":
-      return createWindow({
-        rangeId,
-        label: "Data customizada",
-        description: "Janela estendida de 14 dias até a configuração de um seletor customizado.",
-        granularity: "day",
-        start: addDays(todayStart, -13),
-        end: tomorrowStart,
-      });
+      return createCustomWindow(customRange, todayStart);
     case "general":
     default:
       return createWindow({
         rangeId: "general",
         label: "Geral",
-        description: "Panorama diário dos últimos 30 dias de custos de tráfego.",
+        description: "Panorama diario dos ultimos 30 dias de custos de trafego.",
         granularity: "day",
         start: addDays(todayStart, -29),
         end: tomorrowStart,
@@ -123,11 +126,25 @@ export function buildTrafficFilterWindow(
   }
 }
 
+export function createDefaultCustomDateRange(now = new Date()): CustomDateRange {
+  const todayStart = startOfDay(now);
+
+  return {
+    startDate: toDateKey(addDays(todayStart, -6)),
+    endDate: toDateKey(todayStart),
+  };
+}
+
+export function isValidDateKey(value: string | null | undefined): value is string {
+  return Boolean(value && /^\d{4}-\d{2}-\d{2}$/.test(value));
+}
+
 export function summarizeTrafficCosts(
   rows: TrafficCostRow[],
   window: TrafficFilterWindow,
 ): TrafficChartSummary {
   const amounts = window.buckets.map(() => 0);
+  const bucketBreakdowns = window.buckets.map(() => new Map<string, number>());
 
   for (const row of rows) {
     const amount = Number(row.amount);
@@ -149,6 +166,9 @@ export function summarizeTrafficCosts(
 
       if (bucket.key === bucketKey) {
         amounts[index] += amount;
+        const origin = normalizeOriginLabel(row.origin);
+        const currentAmount = bucketBreakdowns[index].get(origin) ?? 0;
+        bucketBreakdowns[index].set(origin, currentAmount + amount);
         break;
       }
     }
@@ -161,6 +181,12 @@ export function summarizeTrafficCosts(
   const points = window.buckets.map((bucket, index) => ({
     label: bucket.label,
     value: normalizedValues[index],
+    breakdown: Array.from(bucketBreakdowns[index].entries())
+      .map(([origin, value]) => ({
+        origin,
+        value: roundCurrency(value),
+      }))
+      .sort((left, right) => right.value - left.value),
   }));
 
   return {
@@ -220,6 +246,32 @@ function createWindow({
   };
 }
 
+function createCustomWindow(
+  customRange: CustomDateRange | undefined,
+  todayStart: Date,
+) {
+  const fallback = createDefaultCustomDateRange(todayStart);
+  const startDate = isValidDateKey(customRange?.startDate)
+    ? customRange.startDate
+    : fallback.startDate;
+  const endDate = isValidDateKey(customRange?.endDate)
+    ? customRange.endDate
+    : fallback.endDate;
+  const resolvedStartDate = startDate <= endDate ? startDate : endDate;
+  const resolvedEndDate = startDate <= endDate ? endDate : startDate;
+  const start = new Date(`${resolvedStartDate}T00:00:00.000Z`);
+  const end = addDays(new Date(`${resolvedEndDate}T00:00:00.000Z`), 1);
+
+  return createWindow({
+    rangeId: "custom",
+    label: formatCustomLabel(resolvedStartDate, resolvedEndDate),
+    description: "Intervalo personalizado aplicado a trafego e agendamentos.",
+    granularity: "day",
+    start,
+    end,
+  });
+}
+
 function createBuckets(
   start: Date,
   end: Date,
@@ -253,6 +305,16 @@ function createBuckets(
 
 function formatDayLabel(value: Date) {
   return ptBrDayFormatter.format(value).replace(".", "").toLowerCase();
+}
+
+function formatCustomLabel(startDate: string, endDate: string) {
+  if (startDate === endDate) {
+    return formatDayLabel(new Date(`${startDate}T00:00:00.000Z`));
+  }
+
+  return `${formatDayLabel(new Date(`${startDate}T00:00:00.000Z`))} - ${
+    formatDayLabel(new Date(`${endDate}T00:00:00.000Z`))
+  }`;
 }
 
 function formatHourLabel(value: Date) {
@@ -301,8 +363,18 @@ function parseBusinessDate(row: TrafficCostRow) {
     return explicitBusinessDate;
   }
 
+  const occurredAt = typeof row.occurred_at === "string"
+    ? row.occurred_at
+    : null;
+
+  if (occurredAt && /^\d{4}-\d{2}-\d{2}T/.test(occurredAt)) {
+    return occurredAt.slice(0, 10);
+  }
+
   const origin = typeof row.origin === "string" ? row.origin : "";
-  const match = origin.match(/^facebook:[^:]+:(\d{4}-\d{2}-\d{2}):msg:/);
+  const match =
+    origin.match(/^facebook:.+:(\d{4}-\d{2}-\d{2})$/) ??
+    origin.match(/^facebook:[^:]+:(\d{4}-\d{2}-\d{2}):msg:/);
   return match?.[1] ?? null;
 }
 
@@ -320,4 +392,9 @@ function resolveHourlyBucketKey(row: TrafficCostRow) {
   }
 
   return formatHourKey(timestamp);
+}
+
+function normalizeOriginLabel(origin: string | null) {
+  const normalizedOrigin = typeof origin === "string" ? origin.trim() : "";
+  return normalizedOrigin.length > 0 ? normalizedOrigin : "Sem origem";
 }
